@@ -37,7 +37,19 @@ nanobind_add_module(predicted_speeds
   LTO
   ${CMAKE_CURRENT_SOURCE_DIR}/src/predicted_speeds.cc)
 
-foreach(tgt IN ITEMS _valhalla _graph_utils predicted_speeds)
+if(ENABLE_DATA_TOOLS)
+  nanobind_add_module(_mjolnir
+    NB_STATIC
+    STABLE_ABI
+    LTO
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/_mjolnir.cc)
+endif()
+
+set(python_targets _valhalla _graph_utils predicted_speeds)
+if(ENABLE_DATA_TOOLS)
+  list(APPEND python_targets _mjolnir)
+endif()
+foreach(tgt IN ITEMS ${python_targets})
   # force abi3.so extension
   nanobind_extension_abi3(${tgt})
 
@@ -52,15 +64,24 @@ if(APPLE)
   set_target_properties(_valhalla PROPERTIES INSTALL_RPATH "@loader_path")
   set_target_properties(_graph_utils PROPERTIES INSTALL_RPATH "@loader_path")
   set_target_properties(predicted_speeds PROPERTIES INSTALL_RPATH "@loader_path")
+  if(ENABLE_DATA_TOOLS)
+    set_target_properties(_mjolnir PROPERTIES INSTALL_RPATH "@loader_path")
+  endif()
 elseif(UNIX AND NOT APPLE)
   set_target_properties(_valhalla PROPERTIES INSTALL_RPATH "\$ORIGIN")
   set_target_properties(_graph_utils PROPERTIES INSTALL_RPATH "\$ORIGIN")
   set_target_properties(predicted_speeds PROPERTIES INSTALL_RPATH "\$ORIGIN")
+  if(ENABLE_DATA_TOOLS)
+    set_target_properties(_mjolnir PROPERTIES INSTALL_RPATH "\$ORIGIN")
+  endif()
 endif()
 
 set_target_properties(_valhalla PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/valhalla)
 set_target_properties(_graph_utils PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/valhalla/utils)
 set_target_properties(predicted_speeds PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/valhalla/utils)
+if(ENABLE_DATA_TOOLS)
+  set_target_properties(_mjolnir PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/valhalla/utils)
+endif()
 set_target_properties(valhalla PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Generate Python type stubs (.pyi) from the compiled extension modules.
@@ -87,6 +108,9 @@ if (NOT ENABLE_SANITIZERS)
   valhalla_python_stub(_valhalla        valhalla/_valhalla.pyi)
   valhalla_python_stub(_graph_utils     valhalla/utils/_graph_utils.pyi)
   valhalla_python_stub(predicted_speeds valhalla/utils/predicted_speeds.pyi)
+  if(ENABLE_DATA_TOOLS)
+    valhalla_python_stub(_mjolnir valhalla/utils/_mjolnir.pyi)
+  endif()
 endif()
 
 set(py_srcs
@@ -96,7 +120,8 @@ set(py_srcs
   valhalla/actor.py
   valhalla/utils/__init__.py
   valhalla/utils/graph_utils.py
-  valhalla/utils/decode_polyline.py)
+  valhalla/utils/decode_polyline.py
+  valhalla/utils/mjolnir.py)
 
 # scikit-build-core does a different build than CMake
 if (SKBUILD)
@@ -159,12 +184,18 @@ install(TARGETS _graph_utils
 install(TARGETS predicted_speeds
   DESTINATION "${VALHALLA_INSTALL_PYDIR}/valhalla/utils"
   COMPONENT python)
+if(ENABLE_DATA_TOOLS)
+  install(TARGETS _mjolnir
+    DESTINATION "${VALHALLA_INSTALL_PYDIR}/valhalla/utils"
+    COMPONENT python)
+endif()
 install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/valhalla/_valhalla.pyi
   DESTINATION "${VALHALLA_INSTALL_PYDIR}/valhalla"
   COMPONENT python)
 install(FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/valhalla/utils/_graph_utils.pyi
     ${CMAKE_CURRENT_SOURCE_DIR}/valhalla/utils/predicted_speeds.pyi
+    ${CMAKE_CURRENT_SOURCE_DIR}/valhalla/utils/_mjolnir.pyi
   DESTINATION "${VALHALLA_INSTALL_PYDIR}/valhalla/utils"
   COMPONENT python)
 install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/valhalla

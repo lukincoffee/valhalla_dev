@@ -168,6 +168,7 @@ This is the most important navigation aid. Large files like `pbfgraphparser.cc` 
 | Map matching (Meili) data flow | `src/meili/map_matcher.cc` (`OfflineMatch`) → `src/meili/match_route.cc` (`ConstructRoute`) → `src/thor/map_matcher.cc` (`FormPath`) → `src/thor/trace_route_action.cc` (`build_trace`) → `src/thor/triplegbuilder.cc` (`TripLegBuilder::Build`). Candidates: `src/meili/candidate_search.cc`. Viterbi: `src/meili/viterbi_search.cc` |
 | Behavior affected by `include_pedestrian`/`bicycle`/`driving: false` | `src/mjolnir/graphfilter.cc` (`FilterTiles`, `AggregateTiles`). Filtering happens AFTER parsing — shared nodes between filtered ways create intersections that split edges during parsing. After filtering removes those edges, aggregation merges nodes that have only 2 remaining edges back together, which can change edge topology. Check `ExpandFromNodeInner` for the aggregation walk |
 | Anything in `src/bindings/python/...` — adding/modifying a `.def(...)` call, debugging pyvalhalla install/wheel issues, `.pyi` stub generation | [src/bindings/python/CLAUDE.md](src/bindings/python/CLAUDE.md) |
+| Tile building from Python — `build_tiles` has no direct nanobind wrapper; only via subprocess to the installed executable | `valhalla/__main__.py`, `valhalla/_scripts.py` (CLI dispatch). Tile build C++ entry: `src/mjolnir/util.cc` (`build_tile_set()`). Gurka wrapper: `test/gurka/gurka.cc` (`gurka::buildtiles()`) — not suitable for production binding (pulls in osmium + gtest). |
 
 ## Performance at Planet Scale
 
@@ -330,18 +331,44 @@ All accept JSON via POST. Protobuf definitions in `proto/` — root message `Api
 ### File Layout
 
 ```
-valhalla/          # Public headers (valhalla/<module>/*.h)
-src/               # Implementations + CLI tools (valhalla_*.cc)
-  bindings/        # Python (nanobind) and Node.js bindings
-proto/             # Protobuf definitions (*.proto)
-test/              # Unit tests + test helpers (test.h/test.cc)
-  gurka/           # Integration test framework (~136 tests)
-  data/            # Test fixtures: OSM PBFs, admin DBs, traffic CSVs
-lua/               # OSM tag parsing scripts (graph.lua, admin.lua)
-locales/           # Translation JSON files (~30 languages)
-third_party/       # Vendored deps: rapidjson, date, googletest, etc.
-scripts/           # Dev scripts: format.sh, valhalla_build_config, CI
+valhalla/            # Public headers (valhalla/<module>/*.h)
+src/                 # Per-module implementations (src/<module>/*.cc) + CLI executables (valhalla_*.cc)
+  bindings/          # Language bindings
+    python/          #   pyvalhalla wheel: nanobind modules (_valhalla, _graph_utils, predicted_speeds)
+    shared/          #   Helpers shared between Python and Node.js bindings (tile_id_utils.h)
+    node.js/         #   Node.js bindings
+proto/               # Protobuf definitions (*.proto)
+test/                # Unit tests (test/*.cc) + test helpers (test.h/test.cc)
+  gurka/             #   Integration test framework (~136 tests)
+  data/              #   Test fixtures: OSM PBFs, admin DBs, traffic CSVs
+  bindings/          #   Python binding tests (test/bindings/python/)
+docs/                # Sphinx documentation site; source at docs/docs/
+lua/                 # OSM tag parsing scripts (graph.lua, admin.lua)
+locales/             # Translation JSON files (~30 languages)
+test_requests/       # Example JSON requests (~250 files): demo, truck, bicycle, transit, etc.
+third_party/         # Vendored deps: rapidjson, date, googletest, osmium, microtar, etc.
+scripts/             # Dev scripts: format.sh, valhalla_build_config, CI
 ```
+
+### Python Bindings (`pyvalhalla`)
+
+Three compiled nanobind modules plus Python wrappers, shipped as a wheel. Full developer guide: [src/bindings/python/CLAUDE.md](src/bindings/python/CLAUDE.md).
+
+| Module | Wraps | Key Exports |
+|--------|-------|-------------|
+| `_valhalla` | `tyr::actor_t` | `_Actor` (route, matrix, isochrone, locate, trace_route, trace_attributes, height, expansion, optimized_route, transit_available, centroid, status, tile) |
+| `_graph_utils` | `baldr::GraphId`, `baldr::GraphReader` | `GraphId`, `_GraphUtils`, `get_tile_base_lon_lat()`, `get_tile_id_from_lon_lat()`, `get_tile_ids_from_bbox()`, `get_tile_ids_from_ring()` |
+| `predicted_speeds` | Speed DCT-II compression | `compress_speed_buckets()`, `decompress_speed_bucket()`, `encode_compressed_speeds()`, `decode_compressed_speeds()` |
+
+**Tile building is NOT directly wrapped in nanobind.** There is no `build_tiles()` function callable in-process from Python. Instead, the `valhalla_build_tiles` (and `valhalla_build_admins`, `valhalla_add_predicted_traffic`, etc.) executables are installed into the wheel under `valhalla/bin/` and accessed via subprocess:
+
+```bash
+python -m valhalla valhalla_build_tiles -c valhalla.json extract.osm.pbf
+```
+
+The CLI entry point (`valhalla/__main__.py` → `valhalla/_scripts.py`) resolves the executable path and runs it with `subprocess.run()`. This is the only supported path for building tiles from Python — all Mjolnir pipeline stages (`mjolnir::build_tile_set()` in `src/mjolnir/util.cc`) require the full CLI executable, not just the library.
+
+If in-process tile building were needed, the function to wrap would be `mjolnir::build_tile_set()` (`valhalla/mjolnir/util.h`), which takes a `boost::property_tree::ptree` config and OSM PBF path. The gurka test framework's `valhalla::gurka::buildtiles()` (`test/gurka/gurka.h`) is a higher-level wrapper that generates a PBF from an ASCII map in memory — but it pulls in osmium, gtest, and test-only helpers, making it unsuitable for production binding.
 
 ### Key Executables
 
